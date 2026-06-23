@@ -1,5 +1,14 @@
 # ESP32-2432S028 十行消息显示
 
+[English](README.en.md) | 中文
+
+<p align="center">
+  <img src="https://img.shields.io/badge/PlatformIO-ESPIDF%2FArduino-ff6600?style=flat&logo=platformio&logoColor=white" alt="PlatformIO">
+  <img src="https://img.shields.io/badge/Hardware-ESP32--2432S028-C41E3A?style=flat" alt="ESP32-2432S028">
+  <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=flat&logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/Communication-USB%20Serial%20(UART)-0078D6?style=flat" alt="USB Serial">
+</p>
+
 基于 `esp32-2432s028-wired-message` 改造的 ESP32-2432S028（CYD）项目。
 
 在屏幕上固定显示 **10 行消息**，每行都可以通过 PC 端 Python 脚本经 USB 串口单独更新。
@@ -32,7 +41,7 @@ pip install pyserial
 
 ## 编译烧录
 
-> **注意**：这块板子需要手动进入下载模式，详见 `AGENTS.md`。
+> **注意**：这块板子需要手动进入下载模式，详见 `AGENTS.md` 中的实操经验。
 
 ```bash
 # 使用项目内 venv 中的 PlatformIO
@@ -111,3 +120,8 @@ Python 脚本会根据响应返回退出码：成功为 `0`，失败为 `1`。
 | TFT_DC   | 2  |
 | TFT_RST  | 4  |
 | TFT_BL   | 21 |
+
+## 相关仓库
+
+- 前一阶段（单条滚动消息）：https://github.com/wx528/esp32-2432s028-wired-message
+- 最初滚动文字示例：https://github.com/wx528/esp32-2432s028-scrolling-text
