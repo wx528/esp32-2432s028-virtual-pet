@@ -70,7 +70,20 @@ pip install pyserial
 
 `<line>` 为 1~10。
 
-ESP32 收到有效命令后返回 `OK:...`，错误时返回 `ERR:...`。
+ESP32 返回更明确的状态：
+
+| 响应 | 含义 |
+|------|------|
+| `OK:TEXT:<line>` | 第 line 行更新成功 |
+| `OK:CLEAR:<line>` | 第 line 行清空成功 |
+| `OK:CLEAR_ALL` | 全部清空成功 |
+| `ERR:LINE_RANGE:<line>` | 行号不在 1~10 范围内 |
+| `ERR:UNKNOWN_CMD:<cmd>` | 未知命令 |
+| `ERR:MISSING_VALUE:<cmd>` | 命令缺少参数 |
+| `ERR:BAD_FORMAT` | 命令格式错误 |
+| `ERR:TOO_LONG` | 命令长度超过限制 |
+
+Python 脚本会根据响应返回退出码：成功为 `0`，失败为 `1`。
 
 ## 显示布局
 

@@ -65,7 +65,7 @@ void handleCommand(const String& cmd, const String& lineStr, const String& value
   uint8_t lineIndex = lineStr.toInt();
 
   if (lineIndex < 1 || lineIndex > MAX_LINES) {
-    Serial.println("ERR:LINE_RANGE");
+    Serial.println("ERR:LINE_RANGE:" + lineStr);
     return;
   }
 
@@ -74,15 +74,15 @@ void handleCommand(const String& cmd, const String& lineStr, const String& value
   if (cmd == "TEXT") {
     lines[idx] = value;
     drawLine(idx);
-    Serial.println("OK:TEXT");
+    Serial.println("OK:TEXT:" + lineStr);
   }
   else if (cmd == "CLEAR") {
     lines[idx] = "";
     drawLine(idx);
-    Serial.println("OK:CLEAR");
+    Serial.println("OK:CLEAR:" + lineStr);
   }
   else {
-    Serial.println("ERR:UNKNOWN_CMD");
+    Serial.println("ERR:UNKNOWN_CMD:" + cmd);
   }
 }
 
@@ -127,7 +127,7 @@ void processSerial() {
             if (cmd == "CLEAR") {
               handleCommand("CLEAR", rest, "");
             } else {
-              Serial.println("ERR:MISSING_VALUE");
+              Serial.println("ERR:MISSING_VALUE:" + cmd);
             }
           }
         } else {

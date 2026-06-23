@@ -12,6 +12,13 @@
     TEXT:<line>:<content>   在第 line 行显示文字（line 为 1~10）
     CLEAR:<line>            清空第 line 行
     CLEAR                   清空所有行
+
+ESP32 返回：
+    OK:TEXT:1               第 1 行更新成功
+    OK:CLEAR:5              第 5 行清空成功
+    OK:CLEAR_ALL            全部清空成功
+    ERR:LINE_RANGE:15       行号越界
+    ERR:UNKNOWN_CMD:FOO     未知命令
 """
 
 import argparse
@@ -21,29 +28,75 @@ import time
 import serial
 
 
-def send_raw(port: str, baudrate: int, command: str, timeout: float = 2.0) -> str:
-    """向 ESP32 发送一条原始命令并返回响应。"""
+def read_response(ser: serial.Serial, timeout: float) -> str | None:
+    """读取一行响应，超时返回 None。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if ser.in_waiting > 0:
+            line = ser.readline().decode("utf-8", errors="ignore").strip()
+            if line:
+                return line
+        time.sleep(0.01)
+    return None
+
+
+def send_command(
+    port: str,
+    baudrate: int,
+    command: str,
+    timeout: float = 2.0,
+    max_retries: int = 1,
+) -> tuple[str, bool]:
+    """
+    向 ESP32 发送命令并等待响应。
+
+    返回值: (response, is_ok)
+    - response: 原始响应字符串
+    - is_ok: 是否成功（以 OK: 开头）
+    """
     with serial.Serial(port, baudrate, timeout=timeout) as ser:
-        time.sleep(0.1)
+        # 等待 ESP32 启动/稳定，并清空启动信息
+        time.sleep(0.3)
         ser.reset_input_buffer()
-        line = (command + "\n").encode("utf-8")
-        ser.write(line)
-        ser.flush()
-        response = ser.readline().decode("utf-8", errors="ignore").strip()
-        return response
+
+        for attempt in range(max_retries + 1):
+            ser.write((command + "\n").encode("utf-8"))
+            ser.flush()
+
+            response = read_response(ser, timeout)
+
+            if response:
+                if response.startswith("OK:"):
+                    return response, True
+                if response.startswith("ERR:"):
+                    return response, False
+
+                # 收到启动信息说明 ESP32 刚复位，命令可能没被处理，重试
+                if "Ready" in response and attempt < max_retries:
+                    time.sleep(0.3)
+                    ser.reset_input_buffer()
+                    continue
+
+                # 其他未知响应，直接返回
+                return response, False
+
+            # 无响应且还有重试次数，再试一次
+            if attempt < max_retries:
+                time.sleep(0.3)
+                ser.reset_input_buffer()
+
+        return "(no response)", False
 
 
 def build_command(line: int | None, message: str) -> str:
     """根据行号和用户输入构造串口命令。"""
     message = message.strip()
 
-    # 如果用户输入的是 CLEAR，且指定了行号，则构造 CLEAR:<line>
-    if message.upper() == "CLEAR" and line is not None:
+    # CLEAR 命令特殊处理
+    if message.upper() == "CLEAR":
+        if line is None:
+            return "CLEAR"
         return f"CLEAR:{line}"
-
-    # 如果用户输入的是 CLEAR，且没指定行号（--all），则发送 CLEAR
-    if message.upper() == "CLEAR" and line is None:
-        return "CLEAR"
 
     # 如果用户输入已包含 TEXT: 前缀，去掉它（因为我们要自己加行号）
     prefix = "TEXT:"
@@ -112,9 +165,9 @@ def main() -> int:
 
     try:
         command = build_command(line, args.message)
-        response = send_raw(args.port, args.baud, command, args.timeout)
-        print(response if response else "(no response)")
-        return 0
+        response, is_ok = send_command(args.port, args.baud, command, args.timeout)
+        print(response)
+        return 0 if is_ok else 1
     except serial.SerialException as exc:
         print(f"Serial error: {exc}", file=sys.stderr)
         return 1

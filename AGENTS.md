@@ -46,6 +46,19 @@ The chip needs to be in download mode.
 
 `<line>` 范围是 1~10。
 
+ESP32 返回更明确的状态：
+
+| 响应 | 含义 |
+|------|------|
+| `OK:TEXT:<line>` | 第 line 行更新成功 |
+| `OK:CLEAR:<line>` | 第 line 行清空成功 |
+| `OK:CLEAR_ALL` | 全部清空成功 |
+| `ERR:LINE_RANGE:<line>` | 行号越界 |
+| `ERR:UNKNOWN_CMD:<cmd>` | 未知命令 |
+| `ERR:MISSING_VALUE:<cmd>` | 缺少参数 |
+| `ERR:BAD_FORMAT` | 格式错误 |
+| `ERR:TOO_LONG` | 命令太长 |
+
 ### Python 脚本用法
 
 ```powershell
@@ -62,16 +75,14 @@ The chip needs to be in download mode.
 .venv\Scripts\python.exe scripts\send_message.py --all CLEAR
 ```
 
+Python 脚本会自动处理 ESP32 复位时的启动信息，并等待 `OK:` 或 `ERR:` 响应。成功时退出码为 `0`，失败时为 `1`。
+
 ## 显示布局
 
 - 标题在屏幕顶部
 - 下方 10 行，每行高度 28 像素
 - 行号显示在左侧（黄色），内容显示在右侧（白色）
 - 字体大小 2（约 16px）
-
-## 已知现象
-
-Python 脚本第一次打开串口时，可能会触发 ESP32 复位，返回启动信息 `ESP32-2432S028 List Display Ready`。第二次发送命令即可正常返回 `OK:...`。
 
 ## 相关仓库
 
