@@ -16,17 +16,21 @@ enum PetState {
 
 // 宠物属性
 struct Pet {
-  float x = 95;           // 位置
+  float x = 95;
   float y = 135;
-  float vx = 1.5;         // 速度
+  float vx = 1.5;
   float vy = 1.2;
-  int size = 50;          // 身体直径
+  int size = 50;
   uint16_t color = TFT_PINK;
   PetState state = STATE_NORMAL;
   unsigned long stateTimer = 0;
   bool eyesOpen = true;
   unsigned long nextBlink = 0;
   int jumpOffset = 0;
+
+  // 上一帧实际绘制位置（用于擦除）
+  int lastDrawX = -1;
+  int lastDrawY = -1;
 };
 
 Pet pet;
@@ -36,6 +40,7 @@ struct Food {
   float x = 0;
   float y = 0;
   bool active = false;
+  bool wasActive = false;
   unsigned long spawnTime = 0;
 };
 
@@ -45,49 +50,68 @@ Food food;
 String inputBuffer = "";
 const size_t MAX_CMD_LENGTH = 128;
 
-// 绘制宠物
-void drawPet(int x, int y, uint16_t color, bool eyesOpen, int jumpOffset, PetState state) {
-  int drawY = y - jumpOffset;
+// 宠物 sprite：在内存中绘制，然后一次性推送到屏幕，避免闪烁和撕裂
+// sprite 大小需要覆盖身体、跳跃高度、阴影
+const int SPRITE_W = 80;
+const int SPRITE_H = 110;
+TFT_eSprite petSprite = TFT_eSprite(&tft);
 
-  // 身体
-  tft.fillCircle(x, drawY, pet.size / 2, color);
+// 绘制宠物到 sprite（sprite 坐标系）
+// sprite 中心为 (SPRITE_W/2, SPRITE_H/2 + 20)，给跳跃留出上方空间
+void drawPetToSprite(uint16_t color, bool eyesOpen, int jumpOffset, PetState state) {
+  int cx = SPRITE_W / 2;
+  int cy = SPRITE_H / 2 + 20 - jumpOffset;  // 身体中心
+
+  petSprite.fillSprite(bgColor);
 
   // 阴影（落地时）
   if (jumpOffset == 0 && state != STATE_SLEEPING) {
-    tft.fillEllipse(x, drawY + pet.size / 2 + 3, pet.size / 3, 4, TFT_DARKGREY);
+    petSprite.fillEllipse(cx, cy + pet.size / 2 + 4, pet.size / 3, 4, TFT_DARKGREY);
   }
+
+  // 身体
+  petSprite.fillCircle(cx, cy, pet.size / 2, color);
 
   // 眼睛
   if (state == STATE_SLEEPING) {
-    // 闭眼：两条横线
-    tft.drawFastHLine(x - 10, drawY - 4, 8, TFT_BLACK);
-    tft.drawFastHLine(x + 2, drawY - 4, 8, TFT_BLACK);
+    petSprite.drawFastHLine(cx - 10, cy - 4, 8, TFT_BLACK);
+    petSprite.drawFastHLine(cx + 2, cy - 4, 8, TFT_BLACK);
   } else if (eyesOpen) {
-    // 睁眼
-    tft.fillCircle(x - 6, drawY - 5, 5, TFT_WHITE);
-    tft.fillCircle(x + 6, drawY - 5, 5, TFT_WHITE);
-    tft.fillCircle(x - 6, drawY - 5, 2, TFT_BLACK);
-    tft.fillCircle(x + 6, drawY - 5, 2, TFT_BLACK);
+    petSprite.fillCircle(cx - 6, cy - 5, 5, TFT_WHITE);
+    petSprite.fillCircle(cx + 6, cy - 5, 5, TFT_WHITE);
+    petSprite.fillCircle(cx - 6, cy - 5, 2, TFT_BLACK);
+    petSprite.fillCircle(cx + 6, cy - 5, 2, TFT_BLACK);
   } else {
-    // 眨眼：扁椭圆
-    tft.fillEllipse(x - 6, drawY - 5, 6, 2, TFT_WHITE);
-    tft.fillEllipse(x + 6, drawY - 5, 6, 2, TFT_WHITE);
+    petSprite.fillEllipse(cx - 6, cy - 5, 6, 2, TFT_WHITE);
+    petSprite.fillEllipse(cx + 6, cy - 5, 6, 2, TFT_WHITE);
   }
 
   // 嘴巴
   if (state == STATE_EATING) {
-    tft.fillCircle(x, drawY + 6, 4, TFT_BLACK);
+    petSprite.fillCircle(cx, cy + 6, 4, TFT_BLACK);
   } else if (state == STATE_SLEEPING) {
-    tft.drawArc(x, drawY + 6, 4, 2, 0, 180, TFT_BLACK, bgColor, false);
+    petSprite.drawArc(cx, cy + 6, 4, 2, 0, 180, TFT_BLACK, bgColor, false);
   } else {
-    tft.fillEllipse(x, drawY + 8, 4, 3, TFT_BLACK);
+    petSprite.fillEllipse(cx, cy + 8, 4, 3, TFT_BLACK);
+  }
+
+  // 睡眠 Zzz
+  if (state == STATE_SLEEPING) {
+    petSprite.setTextColor(TFT_WHITE, bgColor);
+    petSprite.setTextDatum(TL_DATUM);
+    petSprite.drawString("Z", cx + pet.size / 2 + 8, cy - pet.size / 2 - 8, 2);
   }
 }
 
-// 擦除宠物区域
+// 擦除上一帧宠物区域
 void clearPetArea(int x, int y) {
-  int clearSize = pet.size + 12;  // 包含阴影和跳跃空间
-  tft.fillRect(x - clearSize / 2, y - clearSize / 2 - 40, clearSize, clearSize + 50, bgColor);
+  if (x < 0 || y < 0) return;
+  tft.fillRect(x - SPRITE_W / 2, y - SPRITE_H / 2, SPRITE_W, SPRITE_H, bgColor);
+}
+
+// 推送宠物 sprite 到屏幕
+void pushPetSprite(int x, int y) {
+  petSprite.pushSprite(x - SPRITE_W / 2, y - SPRITE_H / 2);
 }
 
 // 绘制食物
@@ -98,22 +122,9 @@ void drawFood() {
   }
 }
 
-// 绘制 Zzz（睡眠时）
-void drawZzz(int x, int y) {
-  static unsigned long lastZ = 0;
-  static int zOffset = 0;
-
-  if (millis() - lastZ > 800) {
-    lastZ = millis();
-    zOffset = (zOffset + 1) % 3;
-  }
-
-  int zx = x + pet.size / 2 + 5 + zOffset * 8;
-  int zy = y - pet.size / 2 - 10 - zOffset * 10;
-
-  tft.setTextColor(TFT_WHITE, bgColor);
-  tft.setTextDatum(TL_DATUM);
-  tft.drawString("Z", zx, zy, 2);
+// 擦除食物区域
+void clearFoodArea() {
+  tft.fillRect(food.x - 10, food.y - 10, 20, 20, bgColor);
 }
 
 // 绘制标题
@@ -139,6 +150,7 @@ void handleCommand(const String& cmd, const String& value) {
     food.x = random(20, tft.width() - 20);
     food.y = random(60, tft.height() - 40);
     food.active = true;
+    food.wasActive = true;
     food.spawnTime = millis();
     Serial.println("OK:FEED");
   }
@@ -215,9 +227,9 @@ void updatePet() {
   if (pet.state == STATE_JUMPING) {
     unsigned long elapsed = now - pet.stateTimer;
     if (elapsed < 500) {
-      // 抛物线跳跃
-      float t = elapsed / 250.0;  // 0 ~ 2
+      float t = elapsed / 250.0;
       pet.jumpOffset = (int)(30 * t - 7.5 * t * t);
+      if (pet.jumpOffset < 0) pet.jumpOffset = 0;
     } else {
       pet.state = STATE_NORMAL;
       pet.jumpOffset = 0;
@@ -272,34 +284,59 @@ void setup() {
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, HIGH);
 
+  // 创建宠物 sprite（使用 16 位色）
+  petSprite.createSprite(SPRITE_W, SPRITE_H);
+  petSprite.fillSprite(bgColor);
+
   drawTitle();
 
   randomSeed(analogRead(0));
   pet.nextBlink = millis() + random(1000, 3000);
+
+  // 初始化上一帧位置
+  pet.lastDrawX = (int)pet.x;
+  pet.lastDrawY = (int)pet.y;
+
+  // 初始绘制
+  drawPetToSprite(pet.color, pet.eyesOpen, pet.jumpOffset, pet.state);
+  pushPetSprite(pet.lastDrawX, pet.lastDrawY);
 }
 
 void loop() {
   processSerial();
 
-  // 保存旧位置用于擦除
-  int oldX = (int)pet.x;
-  int oldY = (int)pet.y;
+  int oldDrawX = pet.lastDrawX;
+  int oldDrawY = pet.lastDrawY;
 
   updatePet();
 
-  int newX = (int)pet.x;
-  int newY = (int)pet.y;
+  int newDrawX = (int)pet.x;
+  int newDrawY = (int)pet.y;
 
-  // 只有位置或状态变化时才重绘
-  if (oldX != newX || oldY != newY || pet.state != STATE_NORMAL || pet.jumpOffset > 0 || !pet.eyesOpen) {
-    clearPetArea(oldX, oldY);
-    drawFood();
-    drawPet(newX, newY, pet.color, pet.eyesOpen, pet.jumpOffset, pet.state);
+  // 1. 擦除上一帧宠物区域
+  clearPetArea(oldDrawX, oldDrawY);
 
-    if (pet.state == STATE_SLEEPING) {
-      drawZzz(newX, newY);
-    }
+  // 2. 如果食物之前存在但现在消失，擦除食物
+  if (food.wasActive && !food.active) {
+    clearFoodArea();
+    food.wasActive = false;
   }
 
-  delay(30);  // 约 30 FPS
+  // 3. 在 sprite 中绘制当前宠物（原子操作，不会有中间状态显示在屏幕上）
+  drawPetToSprite(pet.color, pet.eyesOpen, pet.jumpOffset, pet.state);
+
+  // 4. 一次性推送 sprite 到屏幕
+  pushPetSprite(newDrawX, newDrawY);
+
+  // 5. 绘制食物（食物不放进 sprite，因为它在独立位置）
+  if (food.active) {
+    drawFood();
+    food.wasActive = true;
+  }
+
+  // 6. 记录当前绘制位置
+  pet.lastDrawX = newDrawX;
+  pet.lastDrawY = newDrawY;
+
+  delay(25);  // 约 40 FPS
 }
