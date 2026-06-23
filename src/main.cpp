@@ -2,144 +2,197 @@
 
 TFT_eSPI tft = TFT_eSPI();
 
-// 屏幕配置
+// 屏幕与颜色
 const uint16_t bgColor = TFT_BLACK;
 const uint16_t titleColor = TFT_CYAN;
-const uint16_t textColor = TFT_WHITE;
-const uint16_t lineNumColor = TFT_YELLOW;
 
-// 10 行消息显示
-const uint8_t MAX_LINES = 10;
-String lines[MAX_LINES];
+// 宠物状态
+enum PetState {
+  STATE_NORMAL,
+  STATE_SLEEPING,
+  STATE_EATING,
+  STATE_JUMPING
+};
 
-// 显示布局
-const int16_t lineStartY = 40;       // 第一行起始 Y
-const int16_t lineHeight = 28;       // 每行高度
-const int16_t lineNumX = 5;          // 行号 X 位置
-const int16_t textStartX = 35;       // 文字起始 X
-const uint8_t textFont = 2;          // 字体 2，约 16px，适合 10 行
+// 宠物属性
+struct Pet {
+  float x = 95;           // 位置
+  float y = 135;
+  float vx = 1.5;         // 速度
+  float vy = 1.2;
+  int size = 50;          // 身体直径
+  uint16_t color = TFT_PINK;
+  PetState state = STATE_NORMAL;
+  unsigned long stateTimer = 0;
+  bool eyesOpen = true;
+  unsigned long nextBlink = 0;
+  int jumpOffset = 0;
+};
 
-// 串口命令相关
+Pet pet;
+
+// 食物
+struct Food {
+  float x = 0;
+  float y = 0;
+  bool active = false;
+  unsigned long spawnTime = 0;
+};
+
+Food food;
+
+// 串口
 String inputBuffer = "";
-const size_t MAX_CMD_LENGTH = 256;
+const size_t MAX_CMD_LENGTH = 128;
 
-// 清屏并绘制标题
+// 绘制宠物
+void drawPet(int x, int y, uint16_t color, bool eyesOpen, int jumpOffset, PetState state) {
+  int drawY = y - jumpOffset;
+
+  // 身体
+  tft.fillCircle(x, drawY, pet.size / 2, color);
+
+  // 阴影（落地时）
+  if (jumpOffset == 0 && state != STATE_SLEEPING) {
+    tft.fillEllipse(x, drawY + pet.size / 2 + 3, pet.size / 3, 4, TFT_DARKGREY);
+  }
+
+  // 眼睛
+  if (state == STATE_SLEEPING) {
+    // 闭眼：两条横线
+    tft.drawFastHLine(x - 10, drawY - 4, 8, TFT_BLACK);
+    tft.drawFastHLine(x + 2, drawY - 4, 8, TFT_BLACK);
+  } else if (eyesOpen) {
+    // 睁眼
+    tft.fillCircle(x - 6, drawY - 5, 5, TFT_WHITE);
+    tft.fillCircle(x + 6, drawY - 5, 5, TFT_WHITE);
+    tft.fillCircle(x - 6, drawY - 5, 2, TFT_BLACK);
+    tft.fillCircle(x + 6, drawY - 5, 2, TFT_BLACK);
+  } else {
+    // 眨眼：扁椭圆
+    tft.fillEllipse(x - 6, drawY - 5, 6, 2, TFT_WHITE);
+    tft.fillEllipse(x + 6, drawY - 5, 6, 2, TFT_WHITE);
+  }
+
+  // 嘴巴
+  if (state == STATE_EATING) {
+    tft.fillCircle(x, drawY + 6, 4, TFT_BLACK);
+  } else if (state == STATE_SLEEPING) {
+    tft.drawArc(x, drawY + 6, 4, 2, 0, 180, TFT_BLACK, bgColor, false);
+  } else {
+    tft.fillEllipse(x, drawY + 8, 4, 3, TFT_BLACK);
+  }
+}
+
+// 擦除宠物区域
+void clearPetArea(int x, int y) {
+  int clearSize = pet.size + 12;  // 包含阴影和跳跃空间
+  tft.fillRect(x - clearSize / 2, y - clearSize / 2 - 40, clearSize, clearSize + 50, bgColor);
+}
+
+// 绘制食物
+void drawFood() {
+  if (food.active) {
+    tft.fillCircle(food.x, food.y, 5, TFT_GREEN);
+    tft.drawCircle(food.x, food.y, 7, TFT_LIGHTGREY);
+  }
+}
+
+// 绘制 Zzz（睡眠时）
+void drawZzz(int x, int y) {
+  static unsigned long lastZ = 0;
+  static int zOffset = 0;
+
+  if (millis() - lastZ > 800) {
+    lastZ = millis();
+    zOffset = (zOffset + 1) % 3;
+  }
+
+  int zx = x + pet.size / 2 + 5 + zOffset * 8;
+  int zy = y - pet.size / 2 - 10 - zOffset * 10;
+
+  tft.setTextColor(TFT_WHITE, bgColor);
+  tft.setTextDatum(TL_DATUM);
+  tft.drawString("Z", zx, zy, 2);
+}
+
+// 绘制标题
 void drawTitle() {
   tft.setTextColor(titleColor, bgColor);
   tft.setTextDatum(MC_DATUM);
-  tft.drawString("ESP32-2432S028", tft.width() / 2, 18, 4);
+  tft.drawString("Virtual Pet", tft.width() / 2, 18, 4);
 }
 
-// 绘制单行
-void drawLine(uint8_t index) {
-  int16_t y = lineStartY + index * lineHeight;
-
-  // 先擦除这一行区域
-  tft.fillRect(0, y, tft.width(), lineHeight, bgColor);
-
-  // 绘制行号（1-based）
-  tft.setTextColor(lineNumColor, bgColor);
-  tft.setTextDatum(TL_DATUM);
-  char numStr[4];
-  snprintf(numStr, sizeof(numStr), "%2d", index + 1);
-  tft.drawString(numStr, lineNumX, y + 6, textFont);
-
-  // 绘制文字内容
-  tft.setTextColor(textColor, bgColor);
-  tft.drawString(lines[index].c_str(), textStartX, y + 6, textFont);
-}
-
-// 重绘所有行
-void redrawAllLines() {
-  for (uint8_t i = 0; i < MAX_LINES; i++) {
-    drawLine(i);
+// 处理命令
+void handleCommand(const String& cmd, const String& value) {
+  if (cmd == "JUMP") {
+    if (pet.state != STATE_JUMPING) {
+      pet.state = STATE_JUMPING;
+      pet.stateTimer = millis();
+      pet.jumpOffset = 0;
+      Serial.println("OK:JUMP");
+    }
   }
-}
-
-// 解析并执行命令
-// 协议：
-//   TEXT:<line>:<content>   更新第 line 行文字（line 为 1~10）
-//   CLEAR:<line>            清空第 line 行
-//   CLEAR                   清空所有行
-void handleCommand(const String& cmd, const String& lineStr, const String& value) {
-  uint8_t lineIndex = lineStr.toInt();
-
-  if (lineIndex < 1 || lineIndex > MAX_LINES) {
-    Serial.println("ERR:LINE_RANGE:" + lineStr);
-    return;
+  else if (cmd == "FEED") {
+    pet.state = STATE_EATING;
+    pet.stateTimer = millis();
+    food.x = random(20, tft.width() - 20);
+    food.y = random(60, tft.height() - 40);
+    food.active = true;
+    food.spawnTime = millis();
+    Serial.println("OK:FEED");
   }
-
-  uint8_t idx = lineIndex - 1;  // 转为 0-based
-
-  if (cmd == "TEXT") {
-    lines[idx] = value;
-    drawLine(idx);
-    Serial.println("OK:TEXT:" + lineStr);
+  else if (cmd == "SLEEP") {
+    pet.state = STATE_SLEEPING;
+    pet.stateTimer = millis();
+    Serial.println("OK:SLEEP");
   }
-  else if (cmd == "CLEAR") {
-    lines[idx] = "";
-    drawLine(idx);
-    Serial.println("OK:CLEAR:" + lineStr);
+  else if (cmd == "WAKE") {
+    pet.state = STATE_NORMAL;
+    food.active = false;
+    Serial.println("OK:WAKE");
+  }
+  else if (cmd == "COLOR") {
+    long colorValue = strtol(value.c_str(), NULL, 16);
+    if (colorValue > 0) {
+      pet.color = (uint16_t)colorValue;
+      Serial.println("OK:COLOR");
+    } else {
+      Serial.println("ERR:BAD_COLOR");
+    }
+  }
+  else if (cmd == "SPEED") {
+    int speed = value.toInt();
+    if (speed >= 1 && speed <= 10) {
+      float f = speed / 2.0;
+      pet.vx = (pet.vx > 0 ? 1 : -1) * f;
+      pet.vy = (pet.vy > 0 ? 1 : -1) * f;
+      Serial.println("OK:SPEED");
+    } else {
+      Serial.println("ERR:SPEED_RANGE");
+    }
   }
   else {
-    Serial.println("ERR:UNKNOWN_CMD:" + cmd);
+    Serial.println("ERR:UNKNOWN_CMD");
   }
-}
-
-void handleClearAll() {
-  for (uint8_t i = 0; i < MAX_LINES; i++) {
-    lines[i] = "";
-  }
-  redrawAllLines();
-  Serial.println("OK:CLEAR_ALL");
 }
 
 void processSerial() {
   while (Serial.available()) {
     char c = Serial.read();
-
     if (c == '\n') {
       inputBuffer.trim();
-
       if (inputBuffer.length() > 0) {
-        // 处理 CLEAR（无参数）
-        if (inputBuffer == "CLEAR") {
-          handleClearAll();
-          inputBuffer = "";
-          continue;
-        }
-
-        // 分割命令、行号、内容
-        int firstColon = inputBuffer.indexOf(':');
-
-        if (firstColon > 0) {
-          String cmd = inputBuffer.substring(0, firstColon);
-          String rest = inputBuffer.substring(firstColon + 1);
-
-          int secondColon = rest.indexOf(':');
-
-          if (secondColon >= 0) {
-            String lineStr = rest.substring(0, secondColon);
-            String value = rest.substring(secondColon + 1);
-            handleCommand(cmd, lineStr, value);
-          } else {
-            // 只有命令和行号，例如 CLEAR:3
-            if (cmd == "CLEAR") {
-              handleCommand("CLEAR", rest, "");
-            } else {
-              Serial.println("ERR:MISSING_VALUE:" + cmd);
-            }
-          }
+        int sep = inputBuffer.indexOf(':');
+        if (sep > 0) {
+          handleCommand(inputBuffer.substring(0, sep), inputBuffer.substring(sep + 1));
         } else {
-          Serial.println("ERR:BAD_FORMAT");
+          handleCommand(inputBuffer, "");
         }
       }
-
       inputBuffer = "";
-    }
-    else if (c != '\r') {
+    } else if (c != '\r') {
       inputBuffer += c;
-
       if (inputBuffer.length() > MAX_CMD_LENGTH) {
         inputBuffer = "";
         Serial.println("ERR:TOO_LONG");
@@ -148,33 +201,105 @@ void processSerial() {
   }
 }
 
+// 更新宠物状态和位置
+void updatePet() {
+  unsigned long now = millis();
+
+  // 眨眼
+  if (now > pet.nextBlink) {
+    pet.eyesOpen = !pet.eyesOpen;
+    pet.nextBlink = now + (pet.eyesOpen ? random(2000, 5000) : 150);
+  }
+
+  // 跳跃动画
+  if (pet.state == STATE_JUMPING) {
+    unsigned long elapsed = now - pet.stateTimer;
+    if (elapsed < 500) {
+      // 抛物线跳跃
+      float t = elapsed / 250.0;  // 0 ~ 2
+      pet.jumpOffset = (int)(30 * t - 7.5 * t * t);
+    } else {
+      pet.state = STATE_NORMAL;
+      pet.jumpOffset = 0;
+    }
+  }
+
+  // 进食状态超时
+  if (pet.state == STATE_EATING && now - pet.stateTimer > 3000) {
+    pet.state = STATE_NORMAL;
+    food.active = false;
+  }
+
+  // 移动
+  if (pet.state != STATE_SLEEPING && pet.state != STATE_JUMPING) {
+    pet.x += pet.vx;
+    pet.y += pet.vy;
+
+    // 边界反弹
+    int radius = pet.size / 2;
+    if (pet.x < radius) { pet.x = radius; pet.vx = -pet.vx; }
+    if (pet.x > tft.width() - radius) { pet.x = tft.width() - radius; pet.vx = -pet.vx; }
+    if (pet.y < 50 + radius) { pet.y = 50 + radius; pet.vy = -pet.vy; }
+    if (pet.y > tft.height() - radius - 10) { pet.y = tft.height() - radius - 10; pet.vy = -pet.vy; }
+
+    // 吃食物：靠近食物时吃掉
+    if (food.active) {
+      float dx = food.x - pet.x;
+      float dy = food.y - pet.y;
+      float dist = sqrt(dx * dx + dy * dy);
+      if (dist > 5) {
+        pet.vx = (dx / dist) * abs(pet.vx);
+        pet.vy = (dy / dist) * abs(pet.vy);
+      }
+      if (dist < 10) {
+        food.active = false;
+        pet.state = STATE_NORMAL;
+      }
+    }
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   delay(100);
-  Serial.println("ESP32-2432S028 List Display Ready");
+  Serial.println("ESP32-2432S028 Virtual Pet Ready");
 
-  // 初始化显示屏
   tft.init();
-  tft.setRotation(0);  // 竖屏 240x320
+  tft.setRotation(0);
   tft.fillScreen(bgColor);
   tft.setSwapBytes(true);
 
-  // 开启背光
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, HIGH);
 
-  // 绘制标题
   drawTitle();
 
-  // 初始化默认文字
-  for (uint8_t i = 0; i < MAX_LINES; i++) {
-    lines[i] = "Waiting...";
-  }
-
-  redrawAllLines();
+  randomSeed(analogRead(0));
+  pet.nextBlink = millis() + random(1000, 3000);
 }
 
 void loop() {
   processSerial();
-  delay(10);  // 小幅延时，减少 CPU 占用
+
+  // 保存旧位置用于擦除
+  int oldX = (int)pet.x;
+  int oldY = (int)pet.y;
+
+  updatePet();
+
+  int newX = (int)pet.x;
+  int newY = (int)pet.y;
+
+  // 只有位置或状态变化时才重绘
+  if (oldX != newX || oldY != newY || pet.state != STATE_NORMAL || pet.jumpOffset > 0 || !pet.eyesOpen) {
+    clearPetArea(oldX, oldY);
+    drawFood();
+    drawPet(newX, newY, pet.color, pet.eyesOpen, pet.jumpOffset, pet.state);
+
+    if (pet.state == STATE_SLEEPING) {
+      drawZzz(newX, newY);
+    }
+  }
+
+  delay(30);  // 约 30 FPS
 }

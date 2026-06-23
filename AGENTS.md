@@ -1,6 +1,6 @@
 # Agent Notes
 
-本项目位于 `E:\Projects\00test\esp32-2432s028-list-display`，是基于 `esp32-2432s028-wired-message` 改造的十行消息显示项目。
+本项目位于 `E:\Projects\00test\esp32-2432s028-virtual-pet`，是基于 `esp32-2432s028-list-display` 改造的虚拟宠物动画项目。
 
 ## 烧录特别注意（实操经验）
 
@@ -16,7 +16,7 @@
 3. 观察命令输出，当出现 `Serial port COM5` 并开始打印 `Connecting.....` 时，**松开 BOOT 按钮**
 4. 等待上传完成，出现 `========================= [SUCCESS] ...`
 5. **上传成功后，按一下 RST（EN）按钮**，让 ESP32 从正常启动模式运行程序
-6. 此时屏幕会显示内容，ESP32 会通过串口打印 `ESP32-2432S028 List Display Ready`
+6. 此时屏幕会显示虚拟宠物，ESP32 会通过串口打印 `ESP32-2432S028 Virtual Pet Ready`
 
 > **关键经验**：如果只松 BOOT 不按 RST，ESP32 可能还停留在下载模式相关状态，后续 Python 串口通信会收不到 `OK:` 响应。所以**第五步按 RST 是必须的**。
 
@@ -33,15 +33,15 @@ The chip needs to be in download mode.
 
 解决办法：重新按住 BOOT，再跑一次上传命令，直到出现 `Connecting.....` 再松。
 
-#### 2. 上传成功但 Python 发消息没反应
+#### 2. 上传成功但 Python 发命令没反应
 
 原因：上传完成后没有按 RST，ESP32 没有进入正常程序运行模式。
 
-解决办法：按一下 RST 按钮，等屏幕显示内容后再用 Python 发消息。
+解决办法：按一下 RST 按钮，等屏幕显示宠物后再用 Python 发命令。
 
-#### 3. Python 第一次发消息返回启动信息
+#### 3. Python 第一次发命令返回启动信息
 
-例如返回 `ESP32-2432S028 List Display Ready` 而不是 `OK:TEXT:1`。
+例如返回 `ESP32-2432S028 Virtual Pet Ready` 而不是 `OK:JUMP`。
 
 原因：Python 打开串口时触发了 ESP32 复位。Python 脚本已内置自动重试机制，通常第二次会成功返回 `OK:`。
 
@@ -49,60 +49,31 @@ The chip needs to be in download mode.
 
 - 波特率：115200
 - 端口：COM5（在 `platformio.ini` 中配置）
-- Python 脚本：`scripts/send_message.py`
+- Python 脚本：`scripts/pet_ctl.py`
 - 依赖：`pyserial`（已安装在项目 `.venv` 中）
 
-### 协议
+### 命令
 
-命令以 `\n` 结尾：
-
-| 命令 | 说明 | 示例 |
-|------|------|------|
-| `TEXT:<line>:<content>` | 在第 line 行显示内容 | `TEXT:1:hello` |
-| `CLEAR:<line>` | 清空第 line 行 | `CLEAR:5` |
-| `CLEAR` | 清空所有行 | `CLEAR` |
-
-`<line>` 范围是 1~10。
-
-ESP32 返回更明确的状态：
-
-| 响应 | 含义 |
+| 命令 | 说明 |
 |------|------|
-| `OK:TEXT:<line>` | 第 line 行更新成功 |
-| `OK:CLEAR:<line>` | 第 line 行清空成功 |
-| `OK:CLEAR_ALL` | 全部清空成功 |
-| `ERR:LINE_RANGE:<line>` | 行号越界 |
-| `ERR:UNKNOWN_CMD:<cmd>` | 未知命令 |
-| `ERR:MISSING_VALUE:<cmd>` | 缺少参数 |
-| `ERR:BAD_FORMAT` | 格式错误 |
-| `ERR:TOO_LONG` | 命令太长 |
+| `JUMP` | 宠物跳跃 |
+| `FEED` | 出现食物，宠物游过去吃掉 |
+| `SLEEP` | 宠物睡觉，头顶冒 Zzz |
+| `WAKE` | 唤醒宠物 |
+| `COLOR:<hex>` | 改变颜色（RGB565 十六进制） |
+| `SPEED:<n>` | 调整速度（1~10） |
 
-### Python 脚本用法
+ESP32 返回 `OK:<CMD>` 或 `ERR:...`。Python 脚本成功时退出码为 `0`，失败时为 `1`。
 
-```powershell
-# 在第 1 行显示文字
-.venv\Scripts\python.exe scripts\send_message.py 1 "TEXT:god damn it"
+## 动画实现要点
 
-# 简写
-.venv\Scripts\python.exe scripts\send_message.py 1 "god damn it"
-
-# 清空第 5 行
-.venv\Scripts\python.exe scripts\send_message.py 5 CLEAR
-
-# 清空所有行
-.venv\Scripts\python.exe scripts\send_message.py --all CLEAR
-```
-
-Python 脚本会自动处理 ESP32 复位时的启动信息，并等待 `OK:` 或 `ERR:` 响应。成功时退出码为 `0`，失败时为 `1`。
-
-## 显示布局
-
-- 标题在屏幕顶部
-- 下方 10 行，每行高度 28 像素
-- 行号显示在左侧（黄色），内容显示在右侧（白色）
-- 字体大小 2（约 16px）
+- 使用 `TFT_eSPI` 直接绘制圆形、椭圆等图形
+- 采用**局部重绘**：只擦除宠物旧位置附近区域，不是全屏清屏
+- `loop()` 中 `delay(30)`，目标约 30 FPS
+- 宠物状态机：`STATE_NORMAL`、`STATE_SLEEPING`、`STATE_EATING`、`STATE_JUMPING`
 
 ## 相关仓库
 
-- 前一阶段（单条滚动消息）：https://github.com/wx528/esp32-2432s028-wired-message
+- 前一阶段（十行消息显示）：https://github.com/wx528/esp32-2432s028-list-display
+- 有线消息显示：https://github.com/wx528/esp32-2432s028-wired-message
 - 最初滚动文字示例：https://github.com/wx528/esp32-2432s028-scrolling-text

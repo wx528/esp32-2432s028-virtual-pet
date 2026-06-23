@@ -1,4 +1,4 @@
-# ESP32-2432S028 十行消息显示
+# ESP32-2432S028 虚拟宠物
 
 [English](README.en.md) | 中文
 
@@ -9,15 +9,21 @@
   <img src="https://img.shields.io/badge/Communication-USB%20Serial%20(UART)-0078D6?style=flat" alt="USB Serial">
 </p>
 
-基于 `esp32-2432s028-wired-message` 改造的 ESP32-2432S028（CYD）项目。
+基于 `esp32-2432s028-list-display` 改造的 ESP32-2432S028（CYD）项目。
 
-在屏幕上固定显示 **10 行消息**，每行都可以通过 PC 端 Python 脚本经 USB 串口单独更新。
+一个会动的简单虚拟宠物，用来测试 ESP32-2432S028 的动画性能。
 
 ## 硬件
 
 - 开发板：ESP32-2432S028（Cheap Yellow Display）
 - 显示屏：ILI9341，240×320，SPI
 - USB 转串口：CH340（识别为 COM5）
+
+## 宠物行为
+
+- 在屏幕上自由移动，碰到边界会反弹
+- 随机眨眼
+- 可以通过串口命令互动：跳跃、喂食、睡觉、唤醒、换颜色、调速
 
 ## 依赖
 
@@ -44,68 +50,49 @@ pip install pyserial
 > **注意**：这块板子需要手动进入下载模式，详见 `AGENTS.md` 中的实操经验。
 
 ```bash
-# 使用项目内 venv 中的 PlatformIO
 .\.venv\Scripts\pio.exe run --target upload
 ```
 
-## 从 PC 更新指定行
+## 与宠物互动
 
 ```bash
-# 在第 1 行显示文字
-.venv\Scripts\python.exe scripts\send_message.py 1 "TEXT:god damn it"
+# 让宠物跳一下
+.venv\Scripts\python.exe scripts\pet_ctl.py JUMP
 
-# 简写，不带 TEXT: 前缀也可以
-.venv\Scripts\python.exe scripts\send_message.py 1 "god damn it"
+# 喂食
+.venv\Scripts\python.exe scripts\pet_ctl.py FEED
 
-# 更新第 3 行
-.venv\Scripts\python.exe scripts\send_message.py 3 "Hello line 3"
+# 睡觉
+.venv\Scripts\python.exe scripts\pet_ctl.py SLEEP
 
-# 清空第 5 行
-.venv\Scripts\python.exe scripts\send_message.py 5 CLEAR
+# 唤醒
+.venv\Scripts\python.exe scripts\pet_ctl.py WAKE
 
-# 清空所有行
-.venv\Scripts\python.exe scripts\send_message.py --all CLEAR
+# 换颜色（16 位 RGB565 十六进制）
+.venv\Scripts\python.exe scripts\pet_ctl.py COLOR:F81F
+
+# 调整移动速度（1~10）
+.venv\Scripts\python.exe scripts\pet_ctl.py SPEED:3
 ```
 
-## 串口通信协议
-
-命令以换行符 `\n` 结尾：
+## 串口命令
 
 | 命令 | 说明 | 示例 |
 |------|------|------|
-| `TEXT:<line>:<content>` | 在第 line 行显示内容 | `TEXT:1:hello` |
-| `CLEAR:<line>` | 清空第 line 行 | `CLEAR:5` |
-| `CLEAR` | 清空所有行 | `CLEAR` |
+| `JUMP` | 宠物跳跃 | `JUMP` |
+| `FEED` | 在随机位置出现食物，宠物会游过去吃掉 | `FEED` |
+| `SLEEP` | 宠物睡觉，头顶冒 Zzz | `SLEEP` |
+| `WAKE` | 唤醒宠物 | `WAKE` |
+| `COLOR:<hex>` | 改变宠物颜色（RGB565） | `COLOR:F81F` |
+| `SPEED:<n>` | 调整移动速度（1~10） | `SPEED:3` |
 
-`<line>` 为 1~10。
+ESP32 返回 `OK:<CMD>` 表示执行成功，`ERR:...` 表示失败。
 
-ESP32 返回更明确的状态：
+## 动画性能观察
 
-| 响应 | 含义 |
-|------|------|
-| `OK:TEXT:<line>` | 第 line 行更新成功 |
-| `OK:CLEAR:<line>` | 第 line 行清空成功 |
-| `OK:CLEAR_ALL` | 全部清空成功 |
-| `ERR:LINE_RANGE:<line>` | 行号不在 1~10 范围内 |
-| `ERR:UNKNOWN_CMD:<cmd>` | 未知命令 |
-| `ERR:MISSING_VALUE:<cmd>` | 命令缺少参数 |
-| `ERR:BAD_FORMAT` | 命令格式错误 |
-| `ERR:TOO_LONG` | 命令长度超过限制 |
-
-Python 脚本会根据响应返回退出码：成功为 `0`，失败为 `1`。
-
-## 显示布局
-
-- 屏幕顶部显示标题 `ESP32-2432S028`
-- 下方 10 行，行号 1~10 显示在左侧，内容显示在右侧
-- 每行高度 28 像素，字体大小 2（约 16px）
-
-## 自定义
-
-- 修改默认内容：编辑 `src/main.cpp` 中 `lines` 数组的初始化
-- 修改行数：调整 `MAX_LINES`、`lineHeight`、`lineStartY`
-- 修改颜色：调整 `bgColor`、`titleColor`、`textColor`、`lineNumColor`
-- 中文显示：需要额外加载中文字库，默认仅支持 ASCII
+- 宠物移动、跳跃、眨眼：流畅
+- 帧率约 30 FPS（`loop()` 中 `delay(30)`）
+- 使用局部重绘（只擦除宠物旧位置区域），而非全屏刷新
 
 ## 引脚定义
 
@@ -123,5 +110,6 @@ Python 脚本会根据响应返回退出码：成功为 `0`，失败为 `1`。
 
 ## 相关仓库
 
-- 前一阶段（单条滚动消息）：https://github.com/wx528/esp32-2432s028-wired-message
+- 前一阶段（十行消息显示）：https://github.com/wx528/esp32-2432s028-list-display
+- 有线消息显示：https://github.com/wx528/esp32-2432s028-wired-message
 - 最初滚动文字示例：https://github.com/wx528/esp32-2432s028-scrolling-text

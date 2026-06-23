@@ -1,4 +1,4 @@
-# ESP32-2432S028 10-Line Message Display
+# ESP32-2432S028 Virtual Pet
 
 English | [中文](README.md)
 
@@ -9,15 +9,21 @@ English | [中文](README.md)
   <img src="https://img.shields.io/badge/Communication-USB%20Serial%20(UART)-0078D6?style=flat" alt="USB Serial">
 </p>
 
-A 10-line message display project for the ESP32-2432S028 (CYD) board, based on [`esp32-2432s028-wired-message`](https://github.com/wx528/esp32-2432s028-wired-message).
+A simple animated virtual pet for the ESP32-2432S028 (CYD) board, based on [`esp32-2432s028-list-display`](https://github.com/wx528/esp32-2432s028-list-display).
 
-Each line can be updated independently from a PC via USB Serial (UART).
+This project tests the animation capabilities of the ESP32-2432S028.
 
 ## Hardware
 
 - Board: ESP32-2432S028 (Cheap Yellow Display)
 - Display: ILI9341, 240×320, SPI
 - USB-to-UART: CH340 (shows as COM5)
+
+## Pet Behavior
+
+- Moves around the screen and bounces off edges
+- Blinks randomly
+- Reacts to serial commands: jump, feed, sleep, wake, change color, adjust speed
 
 ## Dependencies
 
@@ -47,64 +53,46 @@ pip install pyserial
 .\.venv\Scripts\pio.exe run --target upload
 ```
 
-## Update a Line from PC
+## Interact with the Pet
 
 ```bash
-# Display text on line 1
-.venv\Scripts\python.exe scripts\send_message.py 1 "TEXT:god damn it"
+# Make the pet jump
+.venv\Scripts\python.exe scripts\pet_ctl.py JUMP
 
-# Short form without TEXT: prefix
-.venv\Scripts\python.exe scripts\send_message.py 1 "god damn it"
+# Feed the pet
+.venv\Scripts\python.exe scripts\pet_ctl.py FEED
 
-# Update line 3
-.venv\Scripts\python.exe scripts\send_message.py 3 "Hello line 3"
+# Put the pet to sleep
+.venv\Scripts\python.exe scripts\pet_ctl.py SLEEP
 
-# Clear line 5
-.venv\Scripts\python.exe scripts\send_message.py 5 CLEAR
+# Wake the pet up
+.venv\Scripts\python.exe scripts\pet_ctl.py WAKE
 
-# Clear all lines
-.venv\Scripts\python.exe scripts\send_message.py --all CLEAR
+# Change pet color (16-bit RGB565 hex)
+.venv\Scripts\python.exe scripts\pet_ctl.py COLOR:F81F
+
+# Adjust movement speed (1~10)
+.venv\Scripts\python.exe scripts\pet_ctl.py SPEED:3
 ```
 
-## Serial Protocol
-
-Commands end with `\n`:
+## Serial Commands
 
 | Command | Description | Example |
 |---------|-------------|---------|
-| `TEXT:<line>:<content>` | Show content on line | `TEXT:1:hello` |
-| `CLEAR:<line>` | Clear line | `CLEAR:5` |
-| `CLEAR` | Clear all lines | `CLEAR` |
+| `JUMP` | Pet jumps | `JUMP` |
+| `FEED` | Spawn food; pet swims over and eats it | `FEED` |
+| `SLEEP` | Pet sleeps with Zzz floating up | `SLEEP` |
+| `WAKE` | Wake pet up | `WAKE` |
+| `COLOR:<hex>` | Change pet color (RGB565) | `COLOR:F81F` |
+| `SPEED:<n>` | Adjust movement speed (1~10) | `SPEED:3` |
 
-`<line>` must be between 1 and 10.
+ESP32 returns `OK:<CMD>` on success and `ERR:...` on failure.
 
-ESP32 returns explicit status:
+## Animation Performance
 
-| Response | Meaning |
-|----------|---------|
-| `OK:TEXT:<line>` | Line updated successfully |
-| `OK:CLEAR:<line>` | Line cleared successfully |
-| `OK:CLEAR_ALL` | All lines cleared |
-| `ERR:LINE_RANGE:<line>` | Line number out of range |
-| `ERR:UNKNOWN_CMD:<cmd>` | Unknown command |
-| `ERR:MISSING_VALUE:<cmd>` | Missing command parameter |
-| `ERR:BAD_FORMAT` | Bad command format |
-| `ERR:TOO_LONG` | Command too long |
-
-The Python script returns exit code `0` on success and `1` on failure.
-
-## Display Layout
-
-- Title `ESP32-2432S028` at the top
-- 10 lines below, line numbers 1~10 on the left, content on the right
-- Each line is 28 pixels high, font size 2 (~16px)
-
-## Customization
-
-- Default content: edit the `lines` array initialization in `src/main.cpp`
-- Number of lines: adjust `MAX_LINES`, `lineHeight`, `lineStartY`
-- Colors: adjust `bgColor`, `titleColor`, `textColor`, `lineNumColor`
-- Chinese characters: require an additional font library; ASCII only by default
+- Pet movement, jumping, and blinking are smooth
+- Frame rate is about 30 FPS (`delay(30)` in `loop()`)
+- Uses partial redrawing (only clears the pet's old area) instead of full-screen refresh
 
 ## Pinout
 
@@ -122,5 +110,6 @@ Configured via `build_flags` in `platformio.ini`:
 
 ## Related Repos
 
-- Previous stage (single scrolling message): [`esp32-2432s028-wired-message`](https://github.com/wx528/esp32-2432s028-wired-message)
+- Previous stage (10-line message display): [`esp32-2432s028-list-display`](https://github.com/wx528/esp32-2432s028-list-display)
+- Wired message display: [`esp32-2432s028-wired-message`](https://github.com/wx528/esp32-2432s028-wired-message)
 - Original scrolling text demo: [`esp32-2432s028-scrolling-text`](https://github.com/wx528/esp32-2432s028-scrolling-text)
