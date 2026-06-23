@@ -1,55 +1,97 @@
 #include <TFT_eSPI.h>
 
 TFT_eSPI tft = TFT_eSPI();
-TFT_eSprite scrollSprite = TFT_eSprite(&tft);
 
-// 滚动文字内容（默认内容，后续可通过串口更新）
-String scrollText = ">>> Hello ESP32-2432S028!  Waiting for message...  <<< ";
+// 屏幕配置
+const uint16_t bgColor = TFT_BLACK;
+const uint16_t titleColor = TFT_CYAN;
+const uint16_t textColor = TFT_WHITE;
+const uint16_t lineNumColor = TFT_YELLOW;
 
-// 滚动参数
-int16_t textX = 240;          // 起始 X（屏幕右侧）
-int16_t textY = 20;           // 在 sprite 内的垂直位置
-int16_t scrollY = 135;        // sprite 在屏幕上的 Y 位置
-int16_t speed = 2;            // 每次左移像素
-uint16_t textColor = TFT_YELLOW;
-uint16_t bgColor = TFT_BLACK;
+// 10 行消息显示
+const uint8_t MAX_LINES = 10;
+String lines[MAX_LINES];
+
+// 显示布局
+const int16_t lineStartY = 40;       // 第一行起始 Y
+const int16_t lineHeight = 28;       // 每行高度
+const int16_t lineNumX = 5;          // 行号 X 位置
+const int16_t textStartX = 35;       // 文字起始 X
+const uint8_t textFont = 2;          // 字体 2，约 16px，适合 10 行
 
 // 串口命令相关
 String inputBuffer = "";
 const size_t MAX_CMD_LENGTH = 256;
 
-// 处理串口命令
-// 协议：CMD:VALUE\n
-//   TEXT:hello world   -> 更新滚动文字
-//   SPEED:3            -> 更新滚动速度
-//   CLEAR              -> 清空滚动文字
-//   LIST:item1|item2   -> （预留）后续用于列表更新
-void handleCommand(const String& cmd, const String& value) {
+// 清屏并绘制标题
+void drawTitle() {
+  tft.setTextColor(titleColor, bgColor);
+  tft.setTextDatum(MC_DATUM);
+  tft.drawString("ESP32-2432S028", tft.width() / 2, 18, 4);
+}
+
+// 绘制单行
+void drawLine(uint8_t index) {
+  int16_t y = lineStartY + index * lineHeight;
+
+  // 先擦除这一行区域
+  tft.fillRect(0, y, tft.width(), lineHeight, bgColor);
+
+  // 绘制行号（1-based）
+  tft.setTextColor(lineNumColor, bgColor);
+  tft.setTextDatum(TL_DATUM);
+  char numStr[4];
+  snprintf(numStr, sizeof(numStr), "%2d", index + 1);
+  tft.drawString(numStr, lineNumX, y + 6, textFont);
+
+  // 绘制文字内容
+  tft.setTextColor(textColor, bgColor);
+  tft.drawString(lines[index].c_str(), textStartX, y + 6, textFont);
+}
+
+// 重绘所有行
+void redrawAllLines() {
+  for (uint8_t i = 0; i < MAX_LINES; i++) {
+    drawLine(i);
+  }
+}
+
+// 解析并执行命令
+// 协议：
+//   TEXT:<line>:<content>   更新第 line 行文字（line 为 1~10）
+//   CLEAR:<line>            清空第 line 行
+//   CLEAR                   清空所有行
+void handleCommand(const String& cmd, const String& lineStr, const String& value) {
+  uint8_t lineIndex = lineStr.toInt();
+
+  if (lineIndex < 1 || lineIndex > MAX_LINES) {
+    Serial.println("ERR:LINE_RANGE");
+    return;
+  }
+
+  uint8_t idx = lineIndex - 1;  // 转为 0-based
+
   if (cmd == "TEXT") {
-    scrollText = value;
-    textX = tft.width();  // 新文字从右侧重新进入
+    lines[idx] = value;
+    drawLine(idx);
     Serial.println("OK:TEXT");
   }
-  else if (cmd == "SPEED") {
-    int newSpeed = value.toInt();
-    if (newSpeed > 0 && newSpeed <= 50) {
-      speed = newSpeed;
-      Serial.println("OK:SPEED");
-    } else {
-      Serial.println("ERR:SPEED_RANGE");
-    }
-  }
   else if (cmd == "CLEAR") {
-    scrollText = "";
+    lines[idx] = "";
+    drawLine(idx);
     Serial.println("OK:CLEAR");
-  }
-  else if (cmd == "LIST") {
-    // 预留：后续项目用于在 ESP32 上显示列表
-    Serial.println("OK:LIST_RESERVED");
   }
   else {
     Serial.println("ERR:UNKNOWN_CMD");
   }
+}
+
+void handleClearAll() {
+  for (uint8_t i = 0; i < MAX_LINES; i++) {
+    lines[i] = "";
+  }
+  redrawAllLines();
+  Serial.println("OK:CLEAR_ALL");
 }
 
 void processSerial() {
@@ -60,15 +102,36 @@ void processSerial() {
       inputBuffer.trim();
 
       if (inputBuffer.length() > 0) {
-        int sepIndex = inputBuffer.indexOf(':');
+        // 处理 CLEAR（无参数）
+        if (inputBuffer == "CLEAR") {
+          handleClearAll();
+          inputBuffer = "";
+          continue;
+        }
 
-        if (sepIndex >= 0) {
-          String cmd = inputBuffer.substring(0, sepIndex);
-          String value = inputBuffer.substring(sepIndex + 1);
-          handleCommand(cmd, value);
+        // 分割命令、行号、内容
+        int firstColon = inputBuffer.indexOf(':');
+
+        if (firstColon > 0) {
+          String cmd = inputBuffer.substring(0, firstColon);
+          String rest = inputBuffer.substring(firstColon + 1);
+
+          int secondColon = rest.indexOf(':');
+
+          if (secondColon >= 0) {
+            String lineStr = rest.substring(0, secondColon);
+            String value = rest.substring(secondColon + 1);
+            handleCommand(cmd, lineStr, value);
+          } else {
+            // 只有命令和行号，例如 CLEAR:3
+            if (cmd == "CLEAR") {
+              handleCommand("CLEAR", rest, "");
+            } else {
+              Serial.println("ERR:MISSING_VALUE");
+            }
+          }
         } else {
-          // 没有命令前缀时，默认当作 TEXT 处理
-          handleCommand("TEXT", inputBuffer);
+          Serial.println("ERR:BAD_FORMAT");
         }
       }
 
@@ -88,11 +151,11 @@ void processSerial() {
 void setup() {
   Serial.begin(115200);
   delay(100);
-  Serial.println("ESP32-2432S028 Wired Message Ready");
+  Serial.println("ESP32-2432S028 List Display Ready");
 
   // 初始化显示屏
   tft.init();
-  tft.setRotation(0);               // 0: 竖屏 240x320
+  tft.setRotation(0);  // 竖屏 240x320
   tft.fillScreen(bgColor);
   tft.setSwapBytes(true);
 
@@ -100,41 +163,18 @@ void setup() {
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, HIGH);
 
-  // 创建滚动区域 sprite（宽=屏幕宽，高=40）
-  scrollSprite.createSprite(tft.width(), 40);
-  scrollSprite.fillSprite(bgColor);
+  // 绘制标题
+  drawTitle();
 
-  // 顶部固定标题
-  tft.setTextColor(TFT_CYAN, bgColor);
-  tft.setTextDatum(MC_DATUM);
-  tft.drawString("ESP32-2432S028", tft.width() / 2, 80, 4);
-  tft.setTextColor(TFT_WHITE, bgColor);
-  tft.drawString("Wired Message", tft.width() / 2, 115, 2);
+  // 初始化默认文字
+  for (uint8_t i = 0; i < MAX_LINES; i++) {
+    lines[i] = "Waiting...";
+  }
+
+  redrawAllLines();
 }
 
 void loop() {
   processSerial();
-
-  // 清屏 sprite
-  scrollSprite.fillSprite(bgColor);
-
-  // 在 sprite 中绘制文字
-  scrollSprite.setTextColor(textColor);
-  scrollSprite.setTextDatum(ML_DATUM);  // 左中对齐
-  scrollSprite.setTextSize(1);
-  scrollSprite.drawString(scrollText.c_str(), textX, textY, 4);
-
-  // 将 sprite 推到屏幕
-  scrollSprite.pushSprite(0, scrollY);
-
-  // 更新位置
-  textX -= speed;
-
-  // 获取文字宽度，完全移出左侧后回到右侧
-  int16_t textWidth = scrollSprite.textWidth(scrollText.c_str(), 4);
-  if (textX < -textWidth) {
-    textX = tft.width();
-  }
-
-  delay(20);  // 控制刷新率
+  delay(10);  // 小幅延时，减少 CPU 占用
 }

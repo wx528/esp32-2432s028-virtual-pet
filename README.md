@@ -1,22 +1,14 @@
-# ESP32-2432S028 有线消息显示
+# ESP32-2432S028 十行消息显示
 
-基于 PlatformIO + Arduino 框架的 ESP32-2432S028（CYD）项目。
+基于 `esp32-2432s028-wired-message` 改造的 ESP32-2432S028（CYD）项目。
 
-在原滚动文字示例基础上，增加 **USB 串口（UART）接收 PC 端 Python 脚本发送的消息** 并实时显示的功能。为后续“在 ESP32 上显示并更新列表”做准备。
+在屏幕上固定显示 **10 行消息**，每行都可以通过 PC 端 Python 脚本经 USB 串口单独更新。
 
 ## 硬件
 
 - 开发板：ESP32-2432S028（Cheap Yellow Display）
 - 显示屏：ILI9341，240×320，SPI
 - USB 转串口：CH340（识别为 COM5）
-
-## 连接确认
-
-在设备管理器中应看到：
-
-```
-USB-SERIAL CH340 (COM5)
-```
 
 ## 依赖
 
@@ -40,59 +32,57 @@ pip install pyserial
 
 ## 编译烧录
 
+> **注意**：这块板子需要手动进入下载模式，详见 `AGENTS.md`。
+
 ```bash
 # 使用项目内 venv 中的 PlatformIO
 .\.venv\Scripts\pio.exe run --target upload
 ```
 
-## 串口监视
+## 从 PC 更新指定行
 
 ```bash
-.\.venv\Scripts\pio.exe device monitor
-```
+# 在第 1 行显示文字
+.venv\Scripts\python.exe scripts\send_message.py 1 "TEXT:god damn it"
 
-## 从 PC 发送消息
+# 简写，不带 TEXT: 前缀也可以
+.venv\Scripts\python.exe scripts\send_message.py 1 "god damn it"
 
-烧录完成后，ESP32 会通过同一根 USB 线监听串口命令。运行：
+# 更新第 3 行
+.venv\Scripts\python.exe scripts\send_message.py 3 "Hello line 3"
 
-```bash
-python scripts/send_message.py "Hello ESP32"
-```
+# 清空第 5 行
+.venv\Scripts\python.exe scripts\send_message.py 5 CLEAR
 
-或显式使用命令前缀：
-
-```bash
-python scripts/send_message.py "TEXT:Hello ESP32"
-python scripts/send_message.py "SPEED:5"
-python scripts/send_message.py "CLEAR"
-```
-
-可用参数：
-
-```bash
-python scripts/send_message.py --port COM5 --baud 115200 "TEXT:Hello World"
+# 清空所有行
+.venv\Scripts\python.exe scripts\send_message.py --all CLEAR
 ```
 
 ## 串口通信协议
 
-命令以换行符 `\n` 结尾，格式为 `CMD:VALUE`（`VALUE` 可空）：
+命令以换行符 `\n` 结尾：
 
 | 命令 | 说明 | 示例 |
 |------|------|------|
-| `TEXT` | 更新滚动文字 | `TEXT:Hello World` |
-| `SPEED` | 更新滚动速度（1~50） | `SPEED:5` |
-| `CLEAR` | 清空滚动文字 | `CLEAR` |
-| `LIST` | （预留）后续用于列表更新 | `LIST:item1\|item2\|item3` |
+| `TEXT:<line>:<content>` | 在第 line 行显示内容 | `TEXT:1:hello` |
+| `CLEAR:<line>` | 清空第 line 行 | `CLEAR:5` |
+| `CLEAR` | 清空所有行 | `CLEAR` |
 
-如果发送的内容没有 `:`，则默认当作 `TEXT` 处理。
+`<line>` 为 1~10。
 
-ESP32 收到有效命令后会返回 `OK:...`，错误时返回 `ERR:...`。
+ESP32 收到有效命令后返回 `OK:...`，错误时返回 `ERR:...`。
+
+## 显示布局
+
+- 屏幕顶部显示标题 `ESP32-2432S028`
+- 下方 10 行，行号 1~10 显示在左侧，内容显示在右侧
+- 每行高度 28 像素，字体大小 2（约 16px）
 
 ## 自定义
 
-- 修改默认滚动内容：编辑 `src/main.cpp` 中的 `scrollText`
-- 修改默认速度：调整 `speed` 变量
-- 修改颜色：调整 `textColor` / `bgColor`
+- 修改默认内容：编辑 `src/main.cpp` 中 `lines` 数组的初始化
+- 修改行数：调整 `MAX_LINES`、`lineHeight`、`lineStartY`
+- 修改颜色：调整 `bgColor`、`titleColor`、`textColor`、`lineNumColor`
 - 中文显示：需要额外加载中文字库，默认仅支持 ASCII
 
 ## 引脚定义
